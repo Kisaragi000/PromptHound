@@ -65,10 +65,12 @@ Get the latest files from the **[Releases page](https://github.com/Kisaragi000/P
 | Source | What you get |
 | --- | --- |
 | Automatic1111, Forge, SD.Next | Everything, including LoRAs from `<lora:...>` tags and Civitai resource lists |
-| ComfyUI | The prompt that reaches the sampler (the graph is traced), plus settings and LoRAs |
-| SwarmUI, Fooocus, NovelAI | Prompt and settings |
-| Civitai images and links | Generation data from the post, or from the original file when you paste it |
-| ChatGPT, Gemini, Firefly and others | A **"Confirmed AI-generated"** label with the service and date. These services do not store the prompt in the file, so there is none to show |
+| ComfyUI | The prompt that reaches the sampler (the graph is traced), plus settings and LoRAs. Images from online models used inside ComfyUI, such as Gemini, give their prompt too |
+| SwarmUI, Fooocus, InvokeAI, Draw Things, Easy Diffusion | Prompt, settings and LoRAs |
+| NovelAI | Prompt with each character's own prompt, and settings |
+| Midjourney | The prompt with its `--parameters`, when the download includes it |
+| Civitai images and links | Paste an image or post link to get the prompt, settings, model and LoRAs that Civitai shows for it. Prompts a creator hid stay hidden. Mature images may need your Civitai API key (Settings) |
+| ChatGPT, Gemini, Firefly, the Krea and FLUX websites, and others | A **"Confirmed AI-generated"** label with the service and date. These services do not store the prompt in the file, so there is none to show |
 
 PNG, JPEG and WebP files work, whether you drop them, paste them with `Ctrl+V`, paste an image link, or right-click them in Windows Explorer and choose **Extract with PromptHound** (turn it on in Settings > Windows Integration). On Linux, the .deb adds PromptHound to the file manager's **Open With** menu for images.
 

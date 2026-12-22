@@ -5,10 +5,11 @@ import { extractFromPngChunks, extractFromRawText } from './format-detect.js';
 import { readStealthPngInfo } from './png-stealth.js';
 import { isWebp, extractFromWebpBuffer } from './webp.js';
 import { isJpeg, extractFromJpegBuffer } from './jpeg.js';
-import { scrapePageMetadata } from './page-json.js';
+import { pageHidesPrompt, scrapePageMetadata } from './page-json.js';
+import { lookupCivitaiImage, parseCivitaiImageLink } from './civitai-lookup.js';
 import { civitaiOriginal } from './civitai-images.js';
 import { resolveLoras, resolveBaseModel } from './lora-resolution.js';
-import { mergeExtractedMetadata } from './metadata-merge.js';
+import { loraKey, mergeExtractedMetadata } from './metadata-merge.js';
 import { isExtractionError } from './types.js';
 import type { ExtractedMetadata, ExtractionResult, ExtractionError, SourceInfo } from './types.js';
 
@@ -40,24 +41,34 @@ function readNativeMetadata(uint8: Uint8Array): ExtractedMetadata | null {
 function extractFromStealthPng(uint8: Uint8Array, dims: { width?: number; height?: number }): ExtractedMetadata | null {
   const hidden = readStealthPngInfo(uint8);
   if (!hidden) return null;
-  // NovelAI hides its PNG text chunks as JSON; the parameters are in Comment
-  try {
-    const obj = JSON.parse(hidden);
-    if (obj && typeof obj.Comment === 'string') return extractFromRawText(obj.Comment, dims);
-  } catch {
-    // Not JSON: A1111 parameters text
-  }
+  // A1111 parameters text, or NovelAI's text chunks as JSON
   return extractFromRawText(hidden, dims);
 }
+
+const NATIVE_FORMATS = new Set<ExtractedMetadata['detectedFormat']>([
+  'comfyui', 'novelai', 'invokeai', 'fooocus', 'drawthings', 'easydiffusion', 'midjourney',
+]);
 
 function hasGenerationData(meta: ExtractedMetadata): boolean {
   return Boolean(meta.prompt || meta.loras.length > 0 || meta.sampler || meta.steps);
 }
 
+const UNNAMED_CIVITAI_VERSION = /^Civitai model version \d+$/;
+
 /** Identifies the LoRAs and the checkpoint on Civitai / in the catalog, in parallel. */
 async function resolveAll(meta: ExtractedMetadata): Promise<void> {
   const [loras, model] = await Promise.all([resolveLoras(meta.loras), resolveBaseModel(meta).catch(() => undefined)]);
-  meta.loras = loras;
+  // Civitai can list one LoRA twice: by file name, and by version id alone
+  meta.loras = loras.filter(
+    (lora) =>
+      !UNNAMED_CIVITAI_VERSION.test(lora.rawName) ||
+      !loras.some(
+        (other) =>
+          !UNNAMED_CIVITAI_VERSION.test(other.rawName) &&
+          Boolean(lora.resolved) &&
+          other.resolved?.modelUrl === lora.resolved?.modelUrl
+      )
+  );
   if (model) meta.modelResolved = model;
 }
 
@@ -88,10 +99,17 @@ export async function extractFromImageBuffer(
 
   const nativeMeta = readNativeMetadata(uint8);
 
-  // For ComfyUI, the native parser traces the graph from the sampler that feeds the
-  // saved image, so its prompt is preferred whenever it found one.
+  // The Civitai engine lists every LoRA of a ComfyUI workflow, also those a switch turns off
+  if (libraryMeta && nativeMeta?.unusedLoras) {
+    const used = new Set(nativeMeta.loras.map((l) => loraKey(l.rawName)));
+    const unused = new Set(nativeMeta.unusedLoras.map(loraKey).filter((key) => !used.has(key)));
+    libraryMeta.loras = libraryMeta.loras.filter((l) => !unused.has(loraKey(l.rawName)));
+  }
+
+  // PromptHound's own parsers know these formats better: for ComfyUI they trace the graph from
+  // the sampler that feeds the saved image, the others the Civitai engine does not read at all.
   const merged = mergeExtractedMetadata([libraryMeta, nativeMeta], (candidates) =>
-    candidates.findIndex((c) => c === nativeMeta && c.detectedFormat === 'comfyui' && Boolean(c.prompt))
+    candidates.findIndex((c) => c === nativeMeta && NATIVE_FORMATS.has(c.detectedFormat) && Boolean(c.prompt))
   );
 
   if (!merged || !hasGenerationData(merged)) {
@@ -109,16 +127,64 @@ export async function extractFromImageBuffer(
     return libraryError ?? NO_METADATA_ERROR;
   }
 
+  delete merged.unusedLoras;
   await resolveAll(merged);
   return { source, metadata: merged, previewUrl };
 }
+
+const CIVITAI_NO_PROMPT: ExtractionError = {
+  code: 'no-metadata-found',
+  message: 'This image has no prompt on Civitai. Its creator hid it or did not add one.',
+};
+
+const CIVITAI_NOT_LISTED: ExtractionError = {
+  code: 'no-metadata-found',
+  message:
+    'Civitai did not return this image. It may be private, removed or marked as mature. For mature images, add your Civitai API key in Settings.',
+};
 
 /**
  * Fetches a URL (direct image or hosting webpage) and extracts generation metadata.
  */
 export async function extractFromUrl(url: string): Promise<ExtractionResult | ExtractionError> {
   const cleanUrl = url.trim();
+  const civitaiLink = parseCivitaiImageLink(cleanUrl);
 
+  // A Civitai image or post: ask Civitai's API first. The page itself is only read when the
+  // API has no answer, and never when the creator chose not to show the prompt.
+  if (civitaiLink && !isDirectImageUrl(cleanUrl)) {
+    const lookup = await lookupCivitaiImage(civitaiLink);
+    if (lookup.status === 'found') {
+      await resolveAll(lookup.metadata);
+      return {
+        source: { kind: 'page-url', label: cleanUrl },
+        metadata: lookup.metadata,
+        previewUrl: lookup.previewUrl,
+      };
+    }
+    if (lookup.status === 'no-prompt') return CIVITAI_NO_PROMPT;
+    const fromPage = await extractFromLink(cleanUrl);
+    return isExtractionError(fromPage) && lookup.status === 'not-listed' && !fromPage.contentCredentials
+      ? CIVITAI_NOT_LISTED
+      : fromPage;
+  }
+
+  const result = await extractFromLink(cleanUrl);
+
+  // A Civitai image file without generation data: the post may still have it
+  if (civitaiLink && isExtractionError(result) && !result.contentCredentials) {
+    const lookup = await lookupCivitaiImage(civitaiLink);
+    if (lookup.status === 'found') {
+      await resolveAll(lookup.metadata);
+      return { source: { kind: 'direct-image-url', label: cleanUrl }, metadata: lookup.metadata, previewUrl: cleanUrl };
+    }
+    if (lookup.status === 'no-prompt') return CIVITAI_NO_PROMPT;
+  }
+  return result;
+}
+
+/** Reads a link by downloading it: an image file, or a page with the data or the image in it */
+async function extractFromLink(cleanUrl: string): Promise<ExtractionResult | ExtractionError> {
   try {
     if (isDirectImageUrl(cleanUrl)) {
       const response = await fetch(civitaiOriginal(cleanUrl));
@@ -157,6 +223,8 @@ export async function extractFromUrl(url: string): Promise<ExtractionResult | Ex
     }
 
     const html = await pageResponse.text();
+    const civitaiLink = parseCivitaiImageLink(cleanUrl);
+    if (civitaiLink?.kind === 'image' && pageHidesPrompt(html, civitaiLink.id)) return CIVITAI_NO_PROMPT;
     const { metadata, primaryImageUrl } = scrapePageMetadata(html);
 
     if (metadata && metadata.prompt) {

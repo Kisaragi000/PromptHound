@@ -11,10 +11,11 @@ PromptHound/
 ├── .github/workflows/           # ci.yml (typecheck, tests, build) and release.yml (Windows installer)
 ├── build/                       # Installer artwork, icon and NSIS script (installer.nsh)
 ├── core/                        # Extraction engine
+│   ├── civitai-lookup.ts        # Image and post links through Civitai's public API
 │   ├── link-fetch.ts            # Entry points: extract from image bytes or a link
 │   ├── png.ts, jpeg.ts, webp.ts # Metadata chunk readers
-│   ├── format-detect.ts         # A1111 / ComfyUI / NovelAI / SwarmUI detection
-│   ├── parsers/                 # A1111 settings parser and ComfyUI graph tracing
+│   ├── format-detect.ts         # Finds the metadata and picks the parser for it
+│   ├── parsers/                 # A1111 settings, ComfyUI graph tracing, and JSON generators (Fooocus, NovelAI, ...)
 │   ├── civitai-extractor.ts     # Civitai generation-metadata engine, merged with the native readers
 │   ├── content-credentials.ts   # C2PA / IPTC "AI-generated" labels (ChatGPT, Gemini, ...)
 │   ├── lora-resolution.ts       # LoRA and checkpoint identification (catalog, then Civitai)

@@ -3,6 +3,21 @@ import { extractInlineLoras } from './a1111.js';
 import { fillMissingFields, loraKey } from '../metadata-merge.js';
 import { normalizeSampler } from '../sampler-names.js';
 import { parseJsonLenient } from '../text-decode.js';
+import {
+  MAX_DEPTH,
+  OUTPUT_NODE_PATTERN,
+  collapseSwitches,
+  isLink,
+  isTextGenerator,
+  nodeAt,
+  resolveValue,
+  toNumber,
+  toText,
+  type ApiGraph,
+  type ApiNode,
+  type Link,
+} from './comfyui-graph.js';
+import { workflowToApiGraph, type WorkflowGraph } from './comfyui-workflow.js';
 
 /**
  * ComfyUI metadata parser.
@@ -16,117 +31,17 @@ import { parseJsonLenient } from '../text-decode.js';
  * shape and only used to fill fields the API graph could not provide.
  */
 
-type Link = [string, number];
-
-interface ApiNode {
-  class_type: string;
-  inputs: Record<string, any>;
-  _meta?: { title?: string };
-}
-
-type ApiGraph = Record<string, ApiNode>;
-
-interface WorkflowNode {
-  id: number | string;
-  type: string;
-  mode?: number;
-  title?: string;
-  widgets_values?: any[] | Record<string, any>;
-  inputs?: Array<{ name: string; type?: string; link?: number | null }>;
-  outputs?: Array<{ name?: string; type?: string }>;
-}
-
-interface WorkflowGraph {
-  nodes?: WorkflowNode[];
-  links?: Array<any[] | { id: number; origin_id: number | string; origin_slot: number }>;
-}
-
 type Dimensions = { width?: number; height?: number };
-
-const MAX_DEPTH = 40;
-
-// Inputs that hold the value of primitive / text / seed style nodes, in priority order
-const VALUE_KEYS = [
-  'populated_text', 'value', 'string', 'text', 'prompt', 'Text', 'seed', 'noise_seed',
-  'int', 'float', 'number', 'wildcard_text', 'widget_0',
-];
 
 // Inputs that hold prompt text on text-encoder nodes, in priority order
 const TEXT_KEYS = [
   'populated_text', 'text', 'prompt', 't5xxl', 'text_g', 'clip_l', 'text_l', 'clip_g', 'wildcard_text', 'widget_0',
 ];
 
-const OUTPUT_NODE_PATTERN = /SaveImage|PreviewImage|Image Save|Save Image|ImageSave|SaveAnimated|SaveWEBM|VHS_VideoCombine/i;
-
-function isLink(value: unknown): value is Link {
-  return (
-    Array.isArray(value) &&
-    value.length === 2 &&
-    (typeof value[0] === 'string' || typeof value[0] === 'number') &&
-    typeof value[1] === 'number'
-  );
-}
-
-function nodeAt(graph: ApiGraph, ref: unknown): ApiNode | undefined {
-  return isLink(ref) ? graph[String(ref[0])] : undefined;
-}
-
-function toNumber(value: unknown): number | undefined {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
-  return undefined;
-}
-
-function toText(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
-}
-
 /** "SDXL\\juggernautXL_v9.safetensors" -> "juggernautXL_v9" */
 function cleanFileName(name: string): string {
   const base = name.trim().split(/[\\/]/).pop() || name.trim();
   return base.replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|sft)$/i, '');
-}
-
-function isConcatNode(node: ApiNode): boolean {
-  return /concat|join|combine|append/i.test(node.class_type) && !/conditioning/i.test(node.class_type);
-}
-
-/**
- * Follows a link to the literal value it ultimately carries (primitive nodes,
- * seed nodes, string nodes, wildcard processors, text concatenation).
- */
-function resolveValue(graph: ApiGraph, value: unknown, depth = 0): any {
-  if (!isLink(value)) return value;
-  const node = nodeAt(graph, value);
-  if (!node || depth > MAX_DEPTH) return undefined;
-  const inputs = node.inputs || {};
-
-  if (isConcatNode(node)) {
-    const text = joinTextInputs(graph, node, depth);
-    if (text) return text;
-  }
-
-  for (const key of VALUE_KEYS) {
-    if (key in inputs) {
-      const resolved = resolveValue(graph, inputs[key], depth + 1);
-      if (resolved !== undefined && resolved !== '') return resolved;
-    }
-  }
-  return undefined;
-}
-
-function joinTextInputs(graph: ApiGraph, node: ApiNode, depth: number): string {
-  const inputs = node.inputs || {};
-  const delimiterRaw = inputs.delimiter ?? inputs.separator;
-  const delimiter = typeof delimiterRaw === 'string' ? delimiterRaw.replace(/\\n/g, '\n') : ', ';
-
-  const parts: string[] = [];
-  for (const [key, val] of Object.entries(inputs)) {
-    if (!/^(text|string|str|prompt)(_?[a-z0-9]{0,3})$/i.test(key)) continue;
-    const resolved = toText(resolveValue(graph, val, depth + 1));
-    if (resolved) parts.push(resolved);
-  }
-  return parts.join(delimiter);
 }
 
 /** Reads the prompt text of a text-encoder-like node. */
@@ -159,6 +74,11 @@ function traceConditioning(graph: ApiGraph, ref: unknown, depth = 0): string {
 
   if (cls === 'ConditioningZeroOut') return '';
 
+  // Encoders that write both prompts (TextEncodeQwenImage21: outputs positive at 0, negative at 1)
+  if (slot === 1 && 'negative_prompt' in inputs) {
+    return toText(resolveValue(graph, inputs.negative_prompt, depth + 1)) || '';
+  }
+
   // Loader nodes with built-in prompts (Efficient Loader: outputs CONDITIONING+ at 1, CONDITIONING- at 2)
   if (/loader/i.test(cls) && ('positive' in inputs || 'negative' in inputs) && !isLink(inputs.positive)) {
     const key = slot === 2 ? 'negative' : 'positive';
@@ -188,7 +108,7 @@ function traceConditioning(graph: ApiGraph, ref: unknown, depth = 0): string {
 
   // Anything else: follow the first conditioning-like link
   for (const [key, val] of Object.entries(inputs)) {
-    if (isLink(val) && /cond|positive|negative/i.test(key)) {
+    if (isLink(val) && /cond|positive|negative|^on_(true|false)$/i.test(key)) {
       const text = traceConditioning(graph, val, depth + 1);
       if (text) return text;
     }
@@ -254,7 +174,10 @@ function chooseSampler(graph: ApiGraph): ApiNode | undefined {
     }
   }
 
-  const candidates = upstream.length > 0 ? upstream : allSamplers;
+  let candidates = upstream.length > 0 ? upstream : allSamplers;
+  // Helper passes (depth or normal maps made on the way) sample without a prompt
+  const prompted = candidates.filter((s) => traceConditioning(graph, readSamplerParams(graph, s).positiveRef) !== '');
+  if (prompted.length > 0) candidates = prompted;
   const basePass = candidates.find((s) => /empty.*latent|latent.*empty/i.test(nodeAt(graph, s.inputs?.latent_image)?.class_type || ''));
   return basePass || candidates[candidates.length - 1];
 }
@@ -402,10 +325,36 @@ function extractLorasFromNode(graph: ApiGraph, node: ApiNode, loras: LoraReferen
   }
 }
 
+// Inputs that hold the prompt on nodes that call an online image model
+const REMOTE_PROMPT_KEYS = ['prompt', 'model.prompt', 'text_prompt', 'positive_prompt'];
+
+function readRemotePrompt(graph: ApiGraph, node: ApiNode): string | undefined {
+  if (isTextGenerator(node) || /encode|conditioning/i.test(node.class_type)) return undefined;
+  for (const key of REMOTE_PROMPT_KEYS) {
+    const text = toText(resolveValue(graph, node.inputs?.[key]));
+    if (text) return text;
+  }
+  return undefined;
+}
+
+/**
+ * The node closest to the saved image that takes a prompt itself: online models (Gemini,
+ * Recraft, ...) make the image in one node, with no sampler or text encoder.
+ */
+function findRemoteImageNode(graph: ApiGraph): ApiNode | undefined {
+  for (const [id, node] of Object.entries(graph)) {
+    if (!OUTPUT_NODE_PATTERN.test(node?.class_type || '')) continue;
+    const found = findUpstream(graph, [id, 0], (n) => readRemotePrompt(graph, n) !== undefined, /^(?!.*(filename|prefix))/i);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 /**
  * Parses a ComfyUI API (`prompt`) graph.
  */
-function parseApiGraph(graph: ApiGraph, imageDimensions?: Dimensions): ExtractedMetadata | null {
+function parseApiGraph(fullGraph: ApiGraph, imageDimensions?: Dimensions): ExtractedMetadata | null {
+  const { graph, unused } = collapseSwitches(fullGraph);
   const nodes = Object.values(graph).filter((n): n is ApiNode => Boolean(n && typeof n === 'object' && n.class_type));
   if (nodes.length === 0) return null;
 
@@ -422,6 +371,14 @@ function parseApiGraph(graph: ApiGraph, imageDimensions?: Dimensions): Extracted
     negativePrompt = encoders[1] ? readEncoderText(graph, encoders[1], 0) : '';
   }
 
+  const remoteNode = positivePrompt ? undefined : findRemoteImageNode(graph);
+  if (remoteNode) {
+    positivePrompt = readRemotePrompt(graph, remoteNode) || '';
+    negativePrompt ||= toText(resolveValue(graph, remoteNode.inputs.negative_prompt)) || '';
+    const seed = resolveValue(graph, remoteNode.inputs.seed ?? remoteNode.inputs['model.seed']);
+    if (!sampler && toNumber(seed) !== undefined) params.seed = String(seed);
+  }
+
   // Flux-style guidance lives on the conditioning chain instead of the sampler
   const guidanceNode = findUpstream(graph, params.positiveRef, (n) => n.class_type === 'FluxGuidance');
   const guidance = guidanceNode ? toNumber(resolveValue(graph, guidanceNode.inputs?.guidance)) : undefined;
@@ -432,7 +389,9 @@ function parseApiGraph(graph: ApiGraph, imageDimensions?: Dimensions): Extracted
   const ckptNode =
     findUpstream(graph, params.modelRef, (n) => readCheckpointName(n) !== undefined, /model|unet|ckpt|pipe/i) ||
     nodes.find((n) => readCheckpointName(n) !== undefined);
-  const model = ckptNode ? readCheckpointName(ckptNode) : undefined;
+  // An online model is named on its own node; checkpoints elsewhere did not make this image
+  const remoteModel = remoteNode && !sampler ? toText(resolveValue(graph, remoteNode.inputs.model)) : undefined;
+  const model = remoteModel ?? (ckptNode ? readCheckpointName(ckptNode) : undefined);
 
   // Dimensions: follow the latent input to the empty-latent node
   const latentNode = findUpstream(
@@ -446,6 +405,9 @@ function parseApiGraph(graph: ApiGraph, imageDimensions?: Dimensions): Extracted
 
   const loras: LoraReference[] = [];
   for (const node of nodes) extractLorasFromNode(graph, node, loras);
+
+  const unusedLoras: LoraReference[] = [];
+  for (const node of unused) extractLorasFromNode(graph, node, unusedLoras);
 
   // <lora:...> tags written straight into the prompt text
   if (/<(lora|lyco):/i.test(positivePrompt)) {
@@ -473,103 +435,8 @@ function parseApiGraph(graph: ApiGraph, imageDimensions?: Dimensions): Extracted
     loras,
     detectedFormat: 'comfyui',
     extraFields,
+    unusedLoras: unusedLoras.length > 0 ? unusedLoras.map((l) => l.rawName) : undefined,
   };
-}
-
-// Positional widget names for common node types in the editor `workflow` graph
-const WIDGET_SCHEMAS: Record<string, string[]> = {
-  KSampler: ['seed', 'control_after_generate', 'steps', 'cfg', 'sampler_name', 'scheduler', 'denoise'],
-  KSamplerAdvanced: ['add_noise', 'noise_seed', 'control_after_generate', 'steps', 'cfg', 'sampler_name', 'scheduler', 'start_at_step', 'end_at_step', 'return_with_leftover_noise'],
-  SamplerCustom: ['add_noise', 'noise_seed', 'control_after_generate', 'cfg'],
-  CLIPTextEncode: ['text'],
-  CLIPTextEncodeSDXL: ['width', 'height', 'crop_w', 'crop_h', 'target_width', 'target_height', 'text_g', 'text_l'],
-  CLIPTextEncodeSDXLRefiner: ['ascore', 'width', 'height', 'text'],
-  CLIPTextEncodeFlux: ['clip_l', 't5xxl', 'guidance'],
-  CheckpointLoaderSimple: ['ckpt_name'],
-  UNETLoader: ['unet_name', 'weight_dtype'],
-  LoraLoader: ['lora_name', 'strength_model', 'strength_clip'],
-  LoraLoaderModelOnly: ['lora_name', 'strength_model'],
-  EmptyLatentImage: ['width', 'height', 'batch_size'],
-  EmptySD3LatentImage: ['width', 'height', 'batch_size'],
-  RandomNoise: ['noise_seed', 'control_after_generate'],
-  KSamplerSelect: ['sampler_name'],
-  BasicScheduler: ['scheduler', 'steps', 'denoise'],
-  CFGGuider: ['cfg'],
-  FluxGuidance: ['guidance'],
-  PrimitiveNode: ['value', 'control_after_generate'],
-  PrimitiveString: ['value'],
-  PrimitiveStringMultiline: ['value'],
-  PrimitiveInt: ['value'],
-  PrimitiveFloat: ['value'],
-};
-
-/**
- * Converts the editor `workflow` graph into API-graph shape so the same tracing
- * logic applies. Muted nodes are dropped; bypassed nodes and reroutes pass their
- * matching input straight through.
- */
-export function workflowToApiGraph(wf: WorkflowGraph): ApiGraph {
-  const graph: ApiGraph = {};
-  if (!wf || !Array.isArray(wf.nodes)) return graph;
-
-  const nodesById = new Map<string, WorkflowNode>();
-  for (const node of wf.nodes) nodesById.set(String(node.id), node);
-
-  const links = new Map<number, Link>();
-  for (const link of wf.links || []) {
-    if (Array.isArray(link)) links.set(Number(link[0]), [String(link[1]), Number(link[2])]);
-    else if (link && typeof link === 'object') links.set(Number(link.id), [String(link.origin_id), Number(link.origin_slot)]);
-  }
-
-  const resolveOrigin = (linkId: number | null | undefined): Link | undefined => {
-    let origin = linkId !== null && linkId !== undefined ? links.get(linkId) : undefined;
-    for (let hops = 0; origin && hops < 20; hops++) {
-      const source = nodesById.get(origin[0]);
-      if (!source) return undefined;
-      if (source.mode === 2) return undefined;
-      const passThrough = source.mode === 4 || source.type === 'Reroute';
-      if (!passThrough) return origin;
-      const outType = source.outputs?.[origin[1]]?.type;
-      const input =
-        source.inputs?.find((i) => i.link !== null && i.link !== undefined && (source.type === 'Reroute' || i.type === outType)) ||
-        undefined;
-      origin = input ? links.get(input.link as number) : undefined;
-    }
-    return undefined;
-  };
-
-  for (const node of wf.nodes) {
-    if (node.mode === 2 || node.mode === 4 || node.type === 'Reroute') continue;
-
-    const inputs: Record<string, any> = {};
-    const widgets = node.widgets_values;
-
-    if (Array.isArray(widgets)) {
-      const schema = WIDGET_SCHEMAS[node.type];
-      let loraSlot = 0;
-      widgets.forEach((value, index) => {
-        if (value && typeof value === 'object' && !Array.isArray(value) && typeof value.lora === 'string') {
-          inputs[`lora_${++loraSlot}`] = value;
-        } else if (schema && schema[index]) {
-          inputs[schema[index]] = value;
-        } else {
-          inputs[`widget_${index}`] = value;
-        }
-      });
-    } else if (widgets && typeof widgets === 'object') {
-      Object.assign(inputs, widgets);
-    }
-
-    // Linked inputs (including widgets converted to inputs) override widget values
-    for (const input of node.inputs || []) {
-      const origin = resolveOrigin(input.link);
-      if (origin) inputs[input.name] = origin;
-    }
-
-    graph[String(node.id)] = { class_type: node.type, inputs, _meta: { title: node.title } };
-  }
-
-  return graph;
 }
 
 function looksLikeApiGraph(value: unknown): value is ApiGraph {

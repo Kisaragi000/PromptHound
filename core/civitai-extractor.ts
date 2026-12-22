@@ -2,7 +2,7 @@ import { readCivitaiMetadata, normalizeCivitaiGeneration } from '@civitai/genera
 import { normalizeGeneration } from '@civitai/generation-metadata';
 import type { ExtractedMetadata, ExtractionResult, ExtractionError, LoraReference, SourceInfo } from './types.js';
 import { resolveLoras } from './lora-resolution.js';
-import { extractFromRawText } from './format-detect.js';
+import { extractFromTexts, isGraphDump } from './format-detect.js';
 import { extractInlineLoras } from './parsers/a1111.js';
 import { withScheduler } from './sampler-names.js';
 import { repairMojibake } from './text-decode.js';
@@ -14,8 +14,17 @@ import { repairMojibake } from './text-decode.js';
  * ComfyUI graphs, Automatic1111, SwarmUI, Fooocus, and Civitai on-site posts.
  */
 export async function readCivitaiLibraryMetadata(input: any): Promise<ExtractedMetadata | null> {
-  const md = await readCivitaiMetadata(input);
+  return metadataFromCivitaiData(await readCivitaiMetadata(input));
+}
 
+/**
+ * Turns generation data in Civitai's own shape into PromptHound's: read from a file by the
+ * engine above, or the `meta` object of an image in Civitai's API.
+ */
+export function metadataFromCivitaiData(
+  md: Pick<Awaited<ReturnType<typeof readCivitaiMetadata>>, 'raw'> &
+    Partial<Awaited<ReturnType<typeof readCivitaiMetadata>>>
+): ExtractedMetadata | null {
   const raw = md.raw || {};
   const civitaiData: any = (md as any).civitai || {};
   const normalized: any = normalizeCivitaiGeneration(raw, md.generator);
@@ -62,9 +71,16 @@ export async function readCivitaiLibraryMetadata(input: any): Promise<ExtractedM
       ? 'a1111'
       : md.generator === 'comfyui'
         ? 'comfyui'
-        : md.generator
-          ? 'a1111'
-          : 'unknown';
+        : md.generator === 'swarmui'
+          ? 'swarmui'
+          : md.generator === 'ruinedfooocus'
+            ? 'fooocus'
+            : md.generator
+              ? 'a1111'
+              : 'unknown';
+
+  // LoRAs of a fallback result, whose prompt already has its LoRA tags taken out
+  let fallbackLoras: LoraReference[] | undefined;
 
   // Check EXIF candidate fields if generator was null or prompt was empty
   const exifCandidates: string[] = [];
@@ -81,23 +97,24 @@ export async function readCivitaiLibraryMetadata(input: any): Promise<ExtractedM
     }
   }
 
+  // A workflow the engine could not read is not a prompt
+  if (typeof prompt === 'string' && isGraphDump(prompt)) prompt = '';
+
   if (!prompt && exifCandidates.length > 0) {
-    for (const candidate of exifCandidates) {
-      const fallback = extractFromRawText(candidate, { width, height });
-      if (fallback && (fallback.prompt || fallback.loras.length > 0 || fallback.sampler)) {
-        prompt = fallback.prompt || prompt;
-        negativePrompt = fallback.negativePrompt || negativePrompt;
-        sampler = fallback.sampler || sampler;
-        steps = fallback.steps ?? steps;
-        cfgScale = fallback.cfgScale ?? cfgScale;
-        seed = fallback.seed ?? seed;
-        model = fallback.model || model;
-        modelHash = fallback.modelHash || modelHash;
-        width = fallback.width || width;
-        height = fallback.height || height;
-        detectedFormat = fallback.detectedFormat || detectedFormat;
-        break;
-      }
+    const fallback = extractFromTexts(exifCandidates, { width, height });
+    if (fallback) {
+      prompt = fallback.prompt || prompt;
+      negativePrompt = fallback.negativePrompt || negativePrompt;
+      sampler = fallback.sampler || sampler;
+      steps = fallback.steps ?? steps;
+      cfgScale = fallback.cfgScale ?? cfgScale;
+      seed = fallback.seed ?? seed;
+      model = fallback.model || model;
+      modelHash = fallback.modelHash || modelHash;
+      width = fallback.width || width;
+      height = fallback.height || height;
+      detectedFormat = fallback.detectedFormat || detectedFormat;
+      fallbackLoras = fallback.loras;
     }
   }
 
@@ -115,10 +132,12 @@ export async function readCivitaiLibraryMetadata(input: any): Promise<ExtractedM
   negativePrompt = repairMojibake(negativePrompt);
   if (typeof model === 'string') model = repairMojibake(model);
 
-  const { cleanPrompt, loras: inlineLoras } = extractInlineLoras(prompt);
-  prompt = cleanPrompt;
-
-  const loras: LoraReference[] = [...inlineLoras];
+  const loras: LoraReference[] = fallbackLoras ? [...fallbackLoras] : [];
+  if (!fallbackLoras) {
+    const inline = extractInlineLoras(prompt);
+    prompt = inline.cleanPrompt;
+    loras.push(...inline.loras);
+  }
 
   // Resources from normalized resource list
   const normalizedResources = Array.isArray(normalized?.resources) ? normalized.resources : [];

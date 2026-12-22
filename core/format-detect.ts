@@ -1,20 +1,16 @@
 import type { PngParseResult } from './png.js';
-import type { ExtractedMetadata, LoraReference } from './types.js';
-import { parseA1111, extractInlineLoras } from './parsers/a1111.js';
+import type { ExtractedMetadata } from './types.js';
+import { parseA1111 } from './parsers/a1111.js';
 import { parseComfyUI } from './parsers/comfyui.js';
-import { samplerLabel } from './sampler-names.js';
+import {
+  novelAIModelName,
+  parseEasyDiffusion,
+  parseGeneratorJson,
+  parseInvokeDream,
+  parseMidjourney,
+} from './parsers/json-generators.js';
 import { parseJsonLenient } from './text-decode.js';
 import { isXmp, readXmpTextFields } from './xmp.js';
-
-export type DetectedFormatType =
-  | 'a1111'
-  | 'comfyui'
-  | 'novelai'
-  | 'invokeai'
-  | 'swarmui'
-  | 'fooocus'
-  | 'page-json'
-  | 'unknown';
 
 const KNOWN_A1111_PATTERNS = [
   /^parameters$/i,
@@ -43,134 +39,41 @@ function findChunkValue(chunks: Record<string, string>, pattern: RegExp): string
   return matchKey ? chunks[matchKey] : undefined;
 }
 
-/**
- * Parses NovelAI metadata JSON (which uses `uc` for undesired content / negative prompt, `scale` for CFG).
- */
-function parseNovelAI(obj: any, imageDimensions?: { width?: number; height?: number }): ExtractedMetadata | null {
-  if (!obj || typeof obj !== 'object') return null;
-  const prompt = typeof obj.prompt === 'string' ? obj.prompt : '';
-  const uc = typeof obj.uc === 'string' ? obj.uc : typeof obj.negative_prompt === 'string' ? obj.negative_prompt : undefined;
-
-  if (!prompt && !uc) return null;
-
-  const { cleanPrompt, loras } = extractInlineLoras(prompt);
-
-  return {
-    prompt: cleanPrompt,
-    negativePrompt: uc,
-    // NovelAI writes k-diffusion ids ("k_euler_ancestral")
-    sampler: samplerLabel(String(obj.sampler || obj.sampler_name || '').replace(/^k_/, '') || undefined),
-    steps: typeof obj.steps === 'number' ? obj.steps : undefined,
-    cfgScale: typeof obj.scale === 'number' ? obj.scale : typeof obj.cfg === 'number' ? obj.cfg : undefined,
-    seed: obj.seed !== undefined ? String(obj.seed) : undefined,
-    model: obj.model || 'NovelAI Diffusion',
-    width: obj.width || imageDimensions?.width,
-    height: obj.height || imageDimensions?.height,
-    loras,
-    detectedFormat: 'novelai',
-    extraFields: obj,
-  };
+/** ComfyUI graph JSON (often with notes that mention "Steps:" or "Sampler:"), never a prompt */
+export function isGraphDump(text: string): boolean {
+  return /"(class_type|last_node_id|widgets_values)"\s*:/.test(text);
 }
 
-/**
- * SwarmUI lists LoRAs in sui_image_params.loras / loraweights and their hashes
- * ("0x"-prefixed SHA256) in sui_models.
- */
-function addSwarmLoras(obj: any, loras: LoraReference[]): void {
-  const baseName = (name: string) =>
-    name.trim().split(/[\\/]/).pop()!.replace(/\.(safetensors|ckpt|pt|bin)$/i, '');
-  const find = (name: string) => loras.find((l) => baseName(l.rawName).toLowerCase() === baseName(name).toLowerCase());
+const COMFY_FIELD = /^\s*(prompt|workflow)\s*:\s*(?=\{)/i;
 
-  const params = obj.sui_image_params || {};
-  const names: unknown[] = Array.isArray(params.loras) ? params.loras : [];
-  const weights: unknown[] = Array.isArray(params.loraweights) ? params.loraweights : [];
-  names.forEach((name, i) => {
-    if (typeof name !== 'string' || !name.trim()) return;
-    const weight = Number(weights[i]);
-    const existing = find(name);
-    if (existing) {
-      if (Number.isFinite(weight)) existing.strength = weight;
-    } else {
-      loras.push({ rawName: baseName(name), strength: Number.isFinite(weight) ? weight : 1.0 });
+/**
+ * Reads the first of several text fields of one image that holds generation data. ComfyUI
+ * splits its two graphs over two EXIF tags ("Prompt: {...}" and "Workflow: {...}"), so those
+ * are put together first.
+ */
+export function extractFromTexts(
+  texts: string[],
+  imageDimensions?: { width?: number; height?: number }
+): ExtractedMetadata | null {
+  const graphs: Record<string, unknown> = {};
+  for (const text of texts) {
+    const field = text.match(COMFY_FIELD);
+    if (!field) continue;
+    try {
+      graphs[field[1].toLowerCase()] ??= parseJsonLenient(text.slice(field[0].length));
+    } catch {
+      // Cut off or not JSON
     }
-  });
-
-  const models: any[] = Array.isArray(obj.sui_models) ? obj.sui_models : [];
-  for (const model of models) {
-    if (model?.param !== 'loras' || typeof model.name !== 'string' || typeof model.hash !== 'string') continue;
-    const existing = find(model.name);
-    if (existing && !existing.hash) existing.hash = model.hash.replace(/^0x/i, '');
   }
-}
-
-/**
- * Parses SwarmUI / InvokeAI / Fooocus metadata JSON payloads.
- */
-function parseGenericJson(obj: any, imageDimensions?: { width?: number; height?: number }): ExtractedMetadata | null {
-  if (!obj || typeof obj !== 'object') return null;
-
-  // SwarmUI
-  if (obj.sui_image_params) {
-    const p = obj.sui_image_params;
-    const prompt = p.prompt || '';
-    const { cleanPrompt, loras } = extractInlineLoras(prompt);
-    addSwarmLoras(obj, loras);
-    return {
-      prompt: cleanPrompt,
-      negativePrompt: p.negativeprompt || p.negative_prompt || undefined,
-      sampler: p.sampler || undefined,
-      steps: p.steps ? Number(p.steps) : undefined,
-      cfgScale: p.cfgscale || p.cfg_scale ? Number(p.cfgscale || p.cfg_scale) : undefined,
-      seed: p.seed ? String(p.seed) : undefined,
-      model: p.model || undefined,
-      width: p.width || imageDimensions?.width,
-      height: p.height || imageDimensions?.height,
-      loras,
-      detectedFormat: 'swarmui',
-      extraFields: p,
-    };
+  if (graphs.prompt || graphs.workflow) {
+    const comfy = parseComfyUI(graphs, imageDimensions);
+    if (comfy.prompt || comfy.loras.length > 0 || comfy.sampler) return comfy;
   }
 
-  // Fooocus
-  if (obj.prompt && (obj.base_model_name || obj.guidance_scale || obj.sampler_name)) {
-    const prompt = obj.prompt || '';
-    const { cleanPrompt, loras } = extractInlineLoras(prompt);
-    return {
-      prompt: cleanPrompt,
-      negativePrompt: obj.negative_prompt || undefined,
-      sampler: obj.sampler_name || undefined,
-      steps: obj.steps ? Number(obj.steps) : undefined,
-      cfgScale: obj.guidance_scale ? Number(obj.guidance_scale) : undefined,
-      seed: obj.seed ? String(obj.seed) : undefined,
-      model: obj.base_model_name || undefined,
-      width: obj.width || imageDimensions?.width,
-      height: obj.height || imageDimensions?.height,
-      loras,
-      detectedFormat: 'fooocus',
-      extraFields: obj,
-    };
+  for (const text of texts) {
+    const parsed = extractFromRawText(text, imageDimensions);
+    if (parsed && (parsed.prompt || parsed.loras.length > 0 || parsed.sampler || parsed.steps || parsed.seed)) return parsed;
   }
-
-  // InvokeAI
-  if (obj.positive_prompt || obj.positive_style_prompt || obj.generation_mode) {
-    const prompt = obj.positive_prompt || obj.prompt || '';
-    const { cleanPrompt, loras } = extractInlineLoras(prompt);
-    return {
-      prompt: cleanPrompt,
-      negativePrompt: obj.negative_prompt || obj.negative_style_prompt || undefined,
-      sampler: obj.scheduler || obj.sampler || undefined,
-      steps: obj.steps ? Number(obj.steps) : undefined,
-      cfgScale: obj.cfg_scale ? Number(obj.cfg_scale) : undefined,
-      seed: obj.seed ? String(obj.seed) : undefined,
-      model: obj.model?.model_name || obj.model || undefined,
-      width: obj.width || imageDimensions?.width,
-      height: obj.height || imageDimensions?.height,
-      loras,
-      detectedFormat: 'invokeai',
-      extraFields: obj,
-    };
-  }
-
   return null;
 }
 
@@ -201,15 +104,16 @@ export function extractFromRawText(
     try {
       const parsed = parseJsonLenient(cleaned);
 
-      // Check NovelAI
-      if (parsed.prompt !== undefined && (parsed.uc !== undefined || parsed.sampler !== undefined || parsed.scale !== undefined)) {
-        const novelResult = parseNovelAI(parsed, imageDimensions);
-        if (novelResult) return novelResult;
+      // NovelAI wraps its parameters: { Source, Description, Comment: "{...}" }
+      if (typeof parsed.Comment === 'string') {
+        const inner = extractFromRawText(parsed.Comment, imageDimensions);
+        if (inner?.detectedFormat === 'novelai') inner.model = novelAIModelName(parsed.Source) ?? inner.model;
+        if (inner) return inner;
       }
 
-      // Check Swarm / Fooocus / Invoke
-      const genericResult = parseGenericJson(parsed, imageDimensions);
-      if (genericResult) return genericResult;
+      // SwarmUI, Easy Diffusion, Draw Things, InvokeAI, Fooocus, NovelAI
+      const generatorResult = parseGeneratorJson(parsed, imageDimensions);
+      if (generatorResult) return generatorResult;
 
       // Check ComfyUI
       if (
@@ -227,6 +131,11 @@ export function extractFromRawText(
       // Not valid JSON, fall through
     }
   }
+
+  if (isGraphDump(cleaned)) return null;
+
+  const midjourney = parseMidjourney(cleaned, imageDimensions);
+  if (midjourney) return midjourney;
 
   // 2. Check if it contains A1111 / WebUI / Forge parameters
   if (
@@ -255,7 +164,10 @@ export function extractFromPngChunks(pngData: PngParseResult): ExtractedMetadata
   // 1. A1111 `parameters` (case-insensitive)
   const a1111Params = findChunkValue(textChunks, /^parameters$/i);
   if (a1111Params) {
-    return parseA1111(a1111Params, { width, height });
+    // Fooocus and SwarmUI write JSON here
+    const parsed = extractFromRawText(a1111Params, { width, height });
+    if (parsed) return parsed;
+    if (!isGraphDump(a1111Params)) return parseA1111(a1111Params, { width, height });
   }
 
   // 2. ComfyUI `prompt` / `workflow` (case-insensitive)
@@ -286,16 +198,23 @@ export function extractFromPngChunks(pngData: PngParseResult): ExtractedMetadata
     if (comfy.prompt || comfy.loras.length > 0 || comfy.sampler) return comfy;
   }
 
-  // 3. Known A1111 / Fork chunk keys
+  // 3. Easy Diffusion writes one chunk per setting
+  const easyDiffusion = parseEasyDiffusion(textChunks, { width, height });
+  if (easyDiffusion) return easyDiffusion;
+
+  // 4. Known A1111 / Fork chunk keys
   for (const pattern of KNOWN_A1111_PATTERNS) {
     const val = findChunkValue(textChunks, pattern);
     if (val) {
       const parsed = extractFromRawText(val, { width, height });
-      if (parsed) return parsed;
+      if (parsed) {
+        if (parsed.detectedFormat === 'novelai') parsed.model = novelAIModelName(textChunks.Source) ?? parsed.model;
+        return parsed;
+      }
     }
   }
 
-  // 4. Known Comfy / Graph chunk keys
+  // 5. Known Comfy / Graph chunk keys
   for (const pattern of KNOWN_COMFY_PATTERNS) {
     const val = findChunkValue(textChunks, pattern);
     if (val) {
@@ -304,13 +223,16 @@ export function extractFromPngChunks(pngData: PngParseResult): ExtractedMetadata
     }
   }
 
-  // 5. EXIF text tags from an eXIf chunk (UserComment, often UTF-16)
-  for (const text of pngData.exifTexts ?? []) {
-    const parsed = extractFromRawText(text, { width, height });
-    if (parsed) return parsed;
-  }
+  // 6. EXIF text tags from an eXIf chunk (UserComment, often UTF-16)
+  const fromExif = extractFromTexts(pngData.exifTexts ?? [], { width, height });
+  if (fromExif) return fromExif;
 
-  // 6. Any chunk with A1111-like or ComfyUI-like content (XMP packets included)
+  // 7. InvokeAI's old command line (its `sd-metadata` chunk, read above, says more)
+  const dream = findChunkValue(textChunks, /^dream$/i);
+  const fromDream = dream ? parseInvokeDream(dream) : null;
+  if (fromDream) return fromDream;
+
+  // 8. Any chunk with A1111-like or ComfyUI-like content (XMP packets included)
   for (const [, value] of Object.entries(textChunks)) {
     const parsed = extractFromRawText(value, { width, height });
     if (parsed) return parsed;

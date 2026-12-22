@@ -1,5 +1,5 @@
 import type { ExtractedMetadata } from './types.js';
-import { extractFromRawText } from './format-detect.js';
+import { extractFromTexts } from './format-detect.js';
 import { readExifTextFromPayload } from './exif.js';
 import { readXmpTextFields } from './xmp.js';
 
@@ -134,14 +134,5 @@ export function readJpegSegments(buffer: Uint8Array | Buffer): JpegParseResult {
  */
 export function extractFromJpegBuffer(buffer: Uint8Array | Buffer): ExtractedMetadata | null {
   const parsed = readJpegSegments(buffer);
-  const dims = { width: parsed.width, height: parsed.height };
-
-  for (const raw of parsed.textEntries) {
-    const meta = extractFromRawText(raw, dims);
-    if (meta && (meta.prompt || meta.loras.length > 0 || meta.sampler || meta.steps || meta.seed)) {
-      return meta;
-    }
-  }
-
-  return null;
+  return extractFromTexts(parsed.textEntries, { width: parsed.width, height: parsed.height });
 }
