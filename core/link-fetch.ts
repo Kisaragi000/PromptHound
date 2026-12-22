@@ -8,7 +8,7 @@ import { isJpeg, extractFromJpegBuffer } from './jpeg.js';
 import { scrapePageMetadata } from './page-json.js';
 import { civitaiOriginal } from './civitai-images.js';
 import { resolveLoras, resolveBaseModel } from './lora-resolution.js';
-import { mergeExtractedMetadata } from './metadata-merge.js';
+import { loraKey, mergeExtractedMetadata } from './metadata-merge.js';
 import { isExtractionError } from './types.js';
 import type { ExtractedMetadata, ExtractionResult, ExtractionError, SourceInfo } from './types.js';
 
@@ -40,15 +40,13 @@ function readNativeMetadata(uint8: Uint8Array): ExtractedMetadata | null {
 function extractFromStealthPng(uint8: Uint8Array, dims: { width?: number; height?: number }): ExtractedMetadata | null {
   const hidden = readStealthPngInfo(uint8);
   if (!hidden) return null;
-  // NovelAI hides its PNG text chunks as JSON; the parameters are in Comment
-  try {
-    const obj = JSON.parse(hidden);
-    if (obj && typeof obj.Comment === 'string') return extractFromRawText(obj.Comment, dims);
-  } catch {
-    // Not JSON: A1111 parameters text
-  }
+  // A1111 parameters text, or NovelAI's text chunks as JSON
   return extractFromRawText(hidden, dims);
 }
+
+const NATIVE_FORMATS = new Set<ExtractedMetadata['detectedFormat']>([
+  'comfyui', 'novelai', 'invokeai', 'fooocus', 'drawthings', 'easydiffusion', 'midjourney',
+]);
 
 function hasGenerationData(meta: ExtractedMetadata): boolean {
   return Boolean(meta.prompt || meta.loras.length > 0 || meta.sampler || meta.steps);
@@ -88,10 +86,17 @@ export async function extractFromImageBuffer(
 
   const nativeMeta = readNativeMetadata(uint8);
 
-  // For ComfyUI, the native parser traces the graph from the sampler that feeds the
-  // saved image, so its prompt is preferred whenever it found one.
+  // The Civitai engine lists every LoRA of a ComfyUI workflow, also those a switch turns off
+  if (libraryMeta && nativeMeta?.unusedLoras) {
+    const used = new Set(nativeMeta.loras.map((l) => loraKey(l.rawName)));
+    const unused = new Set(nativeMeta.unusedLoras.map(loraKey).filter((key) => !used.has(key)));
+    libraryMeta.loras = libraryMeta.loras.filter((l) => !unused.has(loraKey(l.rawName)));
+  }
+
+  // PromptHound's own parsers know these formats better: for ComfyUI they trace the graph from
+  // the sampler that feeds the saved image, the others the Civitai engine does not read at all.
   const merged = mergeExtractedMetadata([libraryMeta, nativeMeta], (candidates) =>
-    candidates.findIndex((c) => c === nativeMeta && c.detectedFormat === 'comfyui' && Boolean(c.prompt))
+    candidates.findIndex((c) => c === nativeMeta && NATIVE_FORMATS.has(c.detectedFormat) && Boolean(c.prompt))
   );
 
   if (!merged || !hasGenerationData(merged)) {
@@ -109,6 +114,7 @@ export async function extractFromImageBuffer(
     return libraryError ?? NO_METADATA_ERROR;
   }
 
+  delete merged.unusedLoras;
   await resolveAll(merged);
   return { source, metadata: merged, previewUrl };
 }

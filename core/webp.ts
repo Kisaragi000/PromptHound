@@ -1,5 +1,5 @@
 import type { ExtractedMetadata } from './types.js';
-import { extractFromRawText } from './format-detect.js';
+import { extractFromTexts } from './format-detect.js';
 import { readExifTextFromPayload } from './exif.js';
 
 /**
@@ -114,12 +114,5 @@ export function readWebpChunks(buffer: Uint8Array | Buffer): string[] {
  * Extracts metadata from WebP image buffer via RIFF chunks fallback.
  */
 export function extractFromWebpBuffer(buffer: Uint8Array | Buffer): ExtractedMetadata | null {
-  const strings = readWebpChunks(buffer);
-  for (const raw of strings) {
-    const meta = extractFromRawText(raw);
-    if (meta && (meta.prompt || meta.loras.length > 0 || meta.sampler)) {
-      return meta;
-    }
-  }
-  return null;
+  return extractFromTexts(readWebpChunks(buffer));
 }

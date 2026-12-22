@@ -12,6 +12,9 @@ const FORMAT_LABELS: Partial<Record<ExtractedMetadata['detectedFormat'], string>
   invokeai: 'InvokeAI',
   swarmui: 'SwarmUI',
   fooocus: 'Fooocus',
+  drawthings: 'Draw Things',
+  easydiffusion: 'Easy Diffusion',
+  midjourney: 'Midjourney',
 };
 
 /** Model preview; shows an icon when there is no image or it cannot be loaded */

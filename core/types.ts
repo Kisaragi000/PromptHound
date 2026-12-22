@@ -73,8 +73,10 @@ export interface ExtractedMetadata {
   width?: number;
   height?: number;
   loras: LoraReference[];
-  detectedFormat: 'a1111' | 'comfyui' | 'novelai' | 'invokeai' | 'swarmui' | 'fooocus' | 'page-json' | 'unknown';
+  detectedFormat: 'a1111' | 'comfyui' | 'novelai' | 'invokeai' | 'swarmui' | 'fooocus' | 'drawthings' | 'easydiffusion' | 'midjourney' | 'page-json' | 'unknown';
   extraFields?: Record<string, any>;
+  /** While parsing: LoRAs in a ComfyUI graph that a switch turned off. Not kept in results. */
+  unusedLoras?: string[];
 }
 
 export interface SourceInfo {

@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **More generators.** PromptHound now reads images from Draw Things, Easy Diffusion, Midjourney
+  (when the download includes the prompt), NovelAI WebP files, old InvokeAI versions, and JPEG and
+  WebP files saved by ComfyUI's Save Image Extended add-on.
+- **Newer ComfyUI workflows.** The prompt is found in workflows with switches and "enhance my
+  prompt" steps (Krea 2, Flux 3, Qwen Image 2.1 and others), in subgraphs, and in images made by
+  online models such as Gemini. If a language model rewrote the prompt, you get the text you wrote,
+  because the rewritten one is not saved in the image.
+
+### Fixed
+- ComfyUI: a LoRA or step count that a switch turned off is no longer shown as used.
+- Fooocus images are no longer labeled NovelAI, and now show their model, CFG and LoRAs.
+- InvokeAI images show the model name and LoRAs.
+- NovelAI V4 and newer: the separate prompts for each character are included.
+- An unreadable ComfyUI workflow is no longer shown as the prompt.
+
 ## v1.2.1
 
 ### Changed

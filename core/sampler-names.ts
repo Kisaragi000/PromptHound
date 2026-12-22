@@ -23,6 +23,7 @@ export const SAMPLER_NAMES: Record<string, string> = {
   dpmpp_2m: 'DPM++ 2M',
   dpmpp_2m_sde: 'DPM++ 2M SDE',
   dpmpp_2m_sde_gpu: 'DPM++ 2M SDE',
+  dpmpp_3m: 'DPM++ 3M',
   dpmpp_3m_sde: 'DPM++ 3M SDE',
   dpmpp_3m_sde_gpu: 'DPM++ 3M SDE',
   ddpm: 'DDPM',

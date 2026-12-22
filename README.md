@@ -65,8 +65,10 @@ Get the latest files from the **[Releases page](https://github.com/Kisaragi000/P
 | Source | What you get |
 | --- | --- |
 | Automatic1111, Forge, SD.Next | Everything, including LoRAs from `<lora:...>` tags and Civitai resource lists |
-| ComfyUI | The prompt that reaches the sampler (the graph is traced), plus settings and LoRAs |
-| SwarmUI, Fooocus, NovelAI | Prompt and settings |
+| ComfyUI | The prompt that reaches the sampler (the graph is traced), plus settings and LoRAs. Images from online models used inside ComfyUI, such as Gemini, give their prompt too |
+| SwarmUI, Fooocus, InvokeAI, Draw Things, Easy Diffusion | Prompt, settings and LoRAs |
+| NovelAI | Prompt with each character's own prompt, and settings |
+| Midjourney | The prompt with its `--parameters`, when the download includes it |
 | Civitai images and links | Generation data from the post, or from the original file when you paste it |
 | ChatGPT, Gemini, Firefly and others | A **"Confirmed AI-generated"** label with the service and date. These services do not store the prompt in the file, so there is none to show |
 
