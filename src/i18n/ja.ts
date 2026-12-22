@@ -651,6 +651,9 @@ export const ja: Record<StringKey, string> = {
   'msg.fetchImageFailed': '画像を取得できませんでした：HTTP {status}',
   'msg.fetchPageFailed': 'ページを取得できませんでした：HTTP {status}',
   'msg.pageNoMetadata': 'このページから生成メタデータを抽出できませんでした。画像への直接リンクを貼り付けてお試しください。',
+  'msg.civitaiNoPrompt': 'この画像には Civitai 上のプロンプトがありません。作者が非表示にしたか、追加していません。',
+  'msg.civitaiNotListed':
+    'Civitai からこの画像を取得できませんでした。非公開、削除済み、または成人向けの可能性があります。成人向け画像の場合は、設定で Civitai API キーを追加してください。',
   'msg.networkError': 'リンク先の取得中にネットワークエラーが発生しました。',
   'msg.unexpected': '予期しないエラーが発生しました。',
   'msg.filePathDesktopOnly': 'ファイルパスからの直接抽出は PromptHound デスクトップアプリでのみ利用できます。',

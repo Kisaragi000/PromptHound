@@ -14,8 +14,17 @@ import { repairMojibake } from './text-decode.js';
  * ComfyUI graphs, Automatic1111, SwarmUI, Fooocus, and Civitai on-site posts.
  */
 export async function readCivitaiLibraryMetadata(input: any): Promise<ExtractedMetadata | null> {
-  const md = await readCivitaiMetadata(input);
+  return metadataFromCivitaiData(await readCivitaiMetadata(input));
+}
 
+/**
+ * Turns generation data in Civitai's own shape into PromptHound's: read from a file by the
+ * engine above, or the `meta` object of an image in Civitai's API.
+ */
+export function metadataFromCivitaiData(
+  md: Pick<Awaited<ReturnType<typeof readCivitaiMetadata>>, 'raw'> &
+    Partial<Awaited<ReturnType<typeof readCivitaiMetadata>>>
+): ExtractedMetadata | null {
   const raw = md.raw || {};
   const civitaiData: any = (md as any).civitai || {};
   const normalized: any = normalizeCivitaiGeneration(raw, md.generator);

@@ -10,6 +10,10 @@
   prompt" steps (Krea 2, Flux 3, Qwen Image 2.1 and others), in subgraphs, and in images made by
   online models such as Gemini. If a language model rewrote the prompt, you get the text you wrote,
   because the rewritten one is not saved in the image.
+- **Civitai links use Civitai's official lookup.** Pasting an image or post link gives the prompt,
+  settings, model and LoRAs that Civitai has for it, instead of reading them off the web page. For a post with
+  several images, the first one with a prompt is used. If the creator hid the prompt, PromptHound says so
+  and does not try to get around it. Mature images may need your Civitai API key in Settings.
 - The "Confirmed AI-generated" label names Krea and FLUX (Black Forest Labs) as the service.
 
 ### Fixed

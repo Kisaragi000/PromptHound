@@ -659,6 +659,9 @@ export const ru: Record<StringKey, string> = {
   'msg.fetchImageFailed': 'Не удалось загрузить изображение: HTTP {status}',
   'msg.fetchPageFailed': 'Не удалось загрузить страницу: HTTP {status}',
   'msg.pageNoMetadata': 'Не удалось извлечь метаданные генерации с этой страницы. Попробуйте вставить прямую ссылку на изображение.',
+  'msg.civitaiNoPrompt': 'У этого изображения нет промпта на Civitai: автор скрыл его или не добавил.',
+  'msg.civitaiNotListed':
+    'Civitai не вернул это изображение. Возможно, оно закрыто, удалено или помечено как контент 18+. Для таких изображений добавьте API-ключ Civitai в настройках.',
   'msg.networkError': 'Ошибка сети при загрузке ссылки.',
   'msg.unexpected': 'Что-то пошло не так.',
   'msg.filePathDesktopOnly': 'Извлечение по пути к файлу работает только в настольной версии PromptHound.',

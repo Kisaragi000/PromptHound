@@ -36,6 +36,22 @@ function findMetadataObject(obj: any): any | null {
   return null;
 }
 
+/** Whether a Civitai page says that the creator of this image hid its prompt */
+export function pageHidesPrompt(html: string, imageId: number): boolean {
+  const json = cheerio.load(html)('#__NEXT_DATA__').html();
+  if (!json) return false;
+  const hidden = (value: any): boolean => {
+    if (!value || typeof value !== 'object') return false;
+    if (value.id === imageId && value.hideMeta === true) return true;
+    return Object.values(value).some(hidden);
+  };
+  try {
+    return hidden(JSON.parse(json));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Extracts AI generation metadata from HTML containing embedded Next.js or inline JSON.
  */

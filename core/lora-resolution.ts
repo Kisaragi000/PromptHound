@@ -233,14 +233,24 @@ export function getCivitaiApiKey(): string | null {
   return null;
 }
 
-/**
- * Performs a live Civitai search and scores candidate models against query and target hash.
- */
 const USER_AGENT = 'PromptHound/1.0.16 (Metadata-Extractor)';
+
+/** Headers for Civitai's API, with the user's own key when one is saved */
+export function civitaiRequestHeaders(): Record<string, string> {
+  const apiKey = getCivitaiApiKey();
+  return {
+    'User-Agent': USER_AGENT,
+    'Accept': 'application/json',
+    ...(apiKey ? { Authorization: `Bearer ${apiKey.trim()}` } : {}),
+  };
+}
 
 // Civitai lists LyCORIS as "LoCon" and DoRA separately from "LORA"; all load as LoRAs
 const LORA_MODEL_TYPES = ['LORA', 'LoCon', 'DoRA'];
 
+/**
+ * Performs a live Civitai search and scores candidate models against query and target hash.
+ */
 export async function searchCivitaiCandidates(
   query: string,
   targetHash?: string,
@@ -250,12 +260,7 @@ export async function searchCivitaiCandidates(
   const cleanQuery = query.trim();
   if (!cleanQuery && !targetHash) return [];
 
-  const apiKey = getCivitaiApiKey();
-  const headers: Record<string, string> = {
-    'User-Agent': USER_AGENT,
-    'Accept': 'application/json',
-    ...(apiKey ? { Authorization: `Bearer ${apiKey.trim()}` } : {}),
-  };
+  const headers = civitaiRequestHeaders();
 
   const results: CandidateModelItem[] = [];
 
@@ -407,12 +412,7 @@ async function resolveSingleLora(input: LoraReference, kind: CatalogKind = 'lora
     }
   }
 
-  const apiKey = getCivitaiApiKey();
-  const headers: Record<string, string> = {
-    'User-Agent': USER_AGENT,
-    'Accept': 'application/json',
-    ...(apiKey ? { Authorization: `Bearer ${apiKey.trim()}` } : {}),
-  };
+  const headers = civitaiRequestHeaders();
 
   // 2. Tier 2: exact identifiers online
   if (hash) {

@@ -643,6 +643,9 @@ export const zh: Record<StringKey, string> = {
   'msg.fetchImageFailed': '无法获取图片：HTTP {status}',
   'msg.fetchPageFailed': '无法获取页面：HTTP {status}',
   'msg.pageNoMetadata': '无法从此页面提取生成元数据。请尝试粘贴图片直链。',
+  'msg.civitaiNoPrompt': '此图片在 Civitai 上没有提示词：作者将其隐藏或未添加。',
+  'msg.civitaiNotListed':
+    'Civitai 未返回此图片。它可能是私密的、已被删除或被标记为成人内容。若为成人内容，请在设置中添加 Civitai API 密钥。',
   'msg.networkError': '获取链接时发生网络错误。',
   'msg.unexpected': '发生了意外错误。',
   'msg.filePathDesktopOnly': '只有 PromptHound 桌面版支持按文件路径提取。',

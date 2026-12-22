@@ -653,6 +653,9 @@ export const en = {
   'msg.fetchImageFailed': 'Failed to fetch image: HTTP {status}',
   'msg.fetchPageFailed': 'Failed to fetch page: HTTP {status}',
   'msg.pageNoMetadata': 'Could not extract generation metadata from this page. Try pasting the direct image URL instead.',
+  'msg.civitaiNoPrompt': 'This image has no prompt on Civitai. Its creator hid it or did not add one.',
+  'msg.civitaiNotListed':
+    'Civitai did not return this image. It may be private, removed or marked as mature. For mature images, add your Civitai API key in Settings.',
   'msg.networkError': 'Network error occurred while fetching link.',
   'msg.unexpected': 'Something unexpected went wrong.',
   'msg.filePathDesktopOnly': 'Direct file path extraction is only supported in the PromptHound desktop app.',
