@@ -351,6 +351,8 @@ export function productName(...hints: Array<string | undefined>): string | undef
   if (/runway/i.test(text)) return 'Runway';
   if (/leonardo/i.test(text)) return 'Leonardo.Ai';
   if (/ideogram/i.test(text)) return 'Ideogram';
+  if (/\bkrea\b/i.test(text)) return 'Krea';
+  if (/black forest labs|\bbfl\b|\bflux\b/i.test(text)) return 'FLUX (Black Forest Labs)';
   if (/grok|xai\b|x\.ai/i.test(text)) return 'Grok (xAI)';
   return undefined;
 }

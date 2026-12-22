@@ -70,7 +70,7 @@ Get the latest files from the **[Releases page](https://github.com/Kisaragi000/P
 | NovelAI | Prompt with each character's own prompt, and settings |
 | Midjourney | The prompt with its `--parameters`, when the download includes it |
 | Civitai images and links | Generation data from the post, or from the original file when you paste it |
-| ChatGPT, Gemini, Firefly and others | A **"Confirmed AI-generated"** label with the service and date. These services do not store the prompt in the file, so there is none to show |
+| ChatGPT, Gemini, Firefly, the Krea and FLUX websites, and others | A **"Confirmed AI-generated"** label with the service and date. These services do not store the prompt in the file, so there is none to show |
 
 PNG, JPEG and WebP files work, whether you drop them, paste them with `Ctrl+V`, paste an image link, or right-click them in Windows Explorer and choose **Extract with PromptHound** (turn it on in Settings > Windows Integration). On Linux, the .deb adds PromptHound to the file manager's **Open With** menu for images.
 

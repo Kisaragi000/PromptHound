@@ -5,6 +5,7 @@ import { blockNetwork, makePng, makePngWithChunks } from './helpers.ts';
 
 blockNetwork();
 const { extractFromImageBuffer } = await import('../core/link-fetch.ts');
+const { productName } = await import('../core/content-credentials.ts');
 const { isExtractionError } = await import('../core/types.ts');
 
 const PROMPT = 'a red fox in a snowy forest, golden hour';
@@ -322,6 +323,30 @@ describe('ComfyUI workflow without the executed graph', () => {
     assert.equal(meta.model, 'base');
   });
 
+  it('takes the text set on the subgraph when it also shows other settings', async () => {
+    const [host, ...rest] = workflow.nodes;
+    const [subgraph] = workflow.definitions.subgraphs;
+    const placed = {
+      ...workflow,
+      nodes: [{ ...host, widgets_values: ['other.safetensors', PROMPT, 5, 'randomize'] }, ...rest],
+      definitions: {
+        subgraphs: [
+          {
+            ...subgraph,
+            inputs: [
+              { name: 'ckpt_name', type: 'COMBO' },
+              { name: 'text', type: 'STRING' },
+              { name: 'image', type: 'IMAGE' },
+              { name: 'noise_seed', type: 'INT' },
+            ],
+            links: subgraph.links.map((l) => (l.id === 10 ? { ...l, origin_slot: 1 } : l)),
+          },
+        ],
+      },
+    };
+    assert.equal((await extract(makePng({ workflow: JSON.stringify(placed) }))).prompt, PROMPT);
+  });
+
   it('never returns the workflow itself as the prompt', async () => {
     const empty = { ...workflow, nodes: workflow.nodes.slice(2), definitions: {} };
     const result = await extractFromImageBuffer(makePng({ workflow: JSON.stringify(empty) }), { kind: 'file', label: 'x' });
@@ -339,4 +364,11 @@ describe('ComfyUI Save Image Extended', () => {
       assert.equal(meta.steps, 20);
     });
   }
+});
+
+describe('AI labels', () => {
+  it('names Krea and FLUX', () => {
+    assert.equal(productName('Krea 3', 'Krea'), 'Krea');
+    assert.equal(productName('FLUX.2 [pro]', undefined, 'Black Forest Labs'), 'FLUX (Black Forest Labs)');
+  });
 });

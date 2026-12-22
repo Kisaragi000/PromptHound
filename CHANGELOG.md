@@ -10,6 +10,7 @@
   prompt" steps (Krea 2, Flux 3, Qwen Image 2.1 and others), in subgraphs, and in images made by
   online models such as Gemini. If a language model rewrote the prompt, you get the text you wrote,
   because the rewritten one is not saved in the image.
+- The "Confirmed AI-generated" label names Krea and FLUX (Black Forest Labs) as the service.
 
 ### Fixed
 - ComfyUI: a LoRA or step count that a switch turned off is no longer shown as used.

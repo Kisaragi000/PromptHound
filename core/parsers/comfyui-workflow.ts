@@ -28,7 +28,12 @@ interface SubgraphDefinition {
   id: string;
   nodes?: WorkflowNode[];
   links?: RawLink[];
-  inputs?: Array<{ name?: string }>;
+  inputs?: SubgraphInput[];
+}
+
+interface SubgraphInput {
+  name?: string;
+  type?: string;
 }
 
 export interface WorkflowGraph {
@@ -97,11 +102,11 @@ interface Scope {
   /** For a subgraph: where it is placed, and by which node */
   parent?: Scope;
   host?: WorkflowNode;
-  inputNames?: Array<string | undefined>;
+  edgeInputs?: SubgraphInput[];
 }
 
 function createScope(
-  graph: { nodes?: WorkflowNode[]; links?: RawLink[]; inputs?: Array<{ name?: string }> },
+  graph: { nodes?: WorkflowNode[]; links?: RawLink[]; inputs?: SubgraphInput[] },
   placed?: { parent: Scope; host: WorkflowNode }
 ): Scope {
   const links = new Map<number, WorkflowLink>();
@@ -119,12 +124,22 @@ function createScope(
     nesting: placed ? placed.parent.nesting + 1 : 0,
     parent: placed?.parent,
     host: placed?.host,
-    inputNames: graph.inputs?.map((i) => i?.name),
+    edgeInputs: graph.inputs,
   };
 }
 
+/** Widget names in order, with the "randomize / fixed" control that follows a seed */
+function widgetSlots(names: string[], widgets: any[]): string[] {
+  const slots: string[] = [];
+  for (const name of names) {
+    slots.push(name);
+    if (/seed/i.test(name) && SEED_CONTROLS.has(widgets[slots.length])) slots.push('control_after_generate');
+  }
+  return slots;
+}
+
 /** Widget values by name; names that cannot be known become widget_0, widget_1, ... */
-function readWidgets(node: WorkflowNode): Record<string, any> {
+function readWidgets(node: WorkflowNode, edgeInputs?: SubgraphInput[]): Record<string, any> {
   const named: Record<string, any> = {};
   const widgets = node.widgets_values;
   if (!widgets) return named;
@@ -133,13 +148,10 @@ function readWidgets(node: WorkflowNode): Record<string, any> {
   let schema: Array<string | undefined> | undefined = WIDGET_SCHEMAS[node.type];
   if (!schema) {
     // Newer workflows list every widget among the inputs, in order
-    const names = (node.inputs || []).filter((i) => i.widget).map((i) => i.widget?.name || i.name);
-    const slots: string[] = [];
-    for (const name of names) {
-      slots.push(name);
-      if (/seed/i.test(name) && SEED_CONTROLS.has(widgets[slots.length])) slots.push('control_after_generate');
-    }
-    if (slots.length === widgets.length) schema = slots;
+    const listed = (node.inputs || []).filter((i) => i.widget).map((i) => i.widget?.name || i.name);
+    // A placed subgraph has a widget for each of its own inputs that is a plain value
+    const onEdge = (edgeInputs || []).filter((i) => i.name && /^(STRING|INT|FLOAT|BOOLEAN|COMBO)$/i.test(i.type || '')).map((i) => i.name!);
+    schema = [onEdge, listed].map((names) => widgetSlots(names, widgets)).find((slots) => slots.length === widgets.length);
   }
 
   let loraSlot = 0;
@@ -177,10 +189,10 @@ export function workflowToApiGraph(wf: WorkflowGraph): ApiGraph {
 
       // Comes in through the edge of a subgraph: continue where the subgraph is placed
       if (link.origin === SUBGRAPH_INPUT && scope.host && scope.parent) {
-        const name = scope.inputNames?.[link.originSlot];
+        const name = scope.edgeInputs?.[link.originSlot]?.name;
         const outer = scope.host.inputs?.find((i) => i.name === name);
         if (outer?.link === null || outer?.link === undefined) {
-          const literal = name !== undefined ? readWidgets(scope.host)[outer?.widget?.name || name] : undefined;
+          const literal = name !== undefined ? readWidgets(scope.host, scope.edgeInputs)[outer?.widget?.name || name] : undefined;
           return literal === undefined ? undefined : { value: literal };
         }
         linkId = outer.link;
