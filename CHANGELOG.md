@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.3.0
 
 ### Added
 - **More generators.** PromptHound now reads images from Draw Things, Easy Diffusion, Midjourney
